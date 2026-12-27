@@ -1,17 +1,18 @@
-// Draws the network: input grid, one circle per neuron, the strongest
-// connections, and the output layer with probability bars. Canvas 2D only.
+// What both views of the network share (NetworkBase), and the flat one: input
+// grid, one circle per neuron, the strongest connections, and the output layer
+// with probability bars. The 3D view is in network3d.js.
 
-// Colours of the CV site. The network panel is dark in both themes.
+// Colours of the blue world in assets/main.css.
 import { t, formatNumber } from "./i18n.js";
 
-const WARM = [138, 168, 255]; // active, pushes a neuron on
-const COOL = [224, 112, 112]; // holds a neuron back
-const ACCENT = [255, 209, 102]; // the answer
-const OFF = [44, 44, 44];
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const WARM = [255, 255, 255]; // active, pushes a neuron on
+const COOL = [255, 157, 142]; // holds a neuron back
+const ACCENT = [255, 200, 0]; // the answer
+const OFF = [21, 80, 207];
+const FONT = "Gabarito, system-ui, sans-serif";
 const REVEAL_MS = 900;
 const TOP_CONNECTIONS = 3;
-const HOVER_CONNECTIONS = 6;
+export const HOVER_CONNECTIONS = 6;
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -19,25 +20,180 @@ const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const mix = (a, b, t) => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t));
 const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-export class NetworkView {
+/** What every view of the network shares: its state, which connections matter, and the tooltip. */
+export class NetworkBase {
+  constructor(tooltip, model) {
+    this.tooltip = tooltip;
+    this.model = model;
+    this.input = null; // Float32Array(784) or null when nothing is drawn
+    this.layers = null; // activations per layer after the input
+    this.connections = []; // per transition
+    this.hover = null; // { layer (1-based), index }
+    this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  show(input, layers) {
+    this.input = input;
+    this.layers = layers;
+    this.connections = layers.map((_, t) => this.strongestConnections(t));
+    this.refreshTooltip();
+  }
+
+  /** Nothing drawn: an idle network. */
+  clear() {
+    this.input = null;
+    this.layers = null;
+    this.connections = [];
+    this.refreshTooltip();
+  }
+
+  /** Activations feeding transition `t` (0 = from the input pixels). */
+  activationsBefore(t) {
+    return t === 0 ? this.input : this.layers[t - 1];
+  }
+
+  /** The `count` largest |weight × activation| going into one neuron. */
+  contributions(t, target, count, positiveOnly = false) {
+    const from = this.activationsBefore(t);
+    const weights = this.model.weights[t];
+    const n = this.model.sizes[t];
+    const best = [];
+    for (let i = 0; i < n; i++) {
+      const value = weights[target * n + i] * (from ? from[i] : 1);
+      if (positiveOnly ? value <= 0 : value === 0) continue;
+      const size = Math.abs(value);
+      if (best.length < count || size > best[best.length - 1].size) {
+        best.push({ source: i, value, size });
+        best.sort((a, b) => b.size - a.size);
+        if (best.length > count) best.pop();
+      }
+    }
+    return best;
+  }
+
+  strongestConnections(t) {
+    const acts = this.layers[t];
+    const isOutput = t === this.layers.length - 1;
+    const max = Math.max(...acts);
+    const list = [];
+    for (let j = 0; j < acts.length; j++) {
+      // Only neurons that are actually doing something get connections.
+      if (isOutput ? acts[j] < 0.05 : acts[j] < 0.15 * max || acts[j] <= 0) continue;
+      for (const c of this.contributions(t, j, TOP_CONNECTIONS, t === 0)) {
+        list.push({ t, source: c.source, target: j, value: c.value, size: c.size });
+      }
+    }
+    const strongest = Math.max(1e-6, ...list.map((c) => c.size));
+    for (const c of list) c.strength = c.size / strongest;
+    return list;
+  }
+
+  // ------------------------------------------------------------ tooltip
+
+  setHover(hover) {
+    const same = hover && this.hover && hover.layer === this.hover.layer && hover.index === this.hover.index;
+    if (same || (!hover && !this.hover)) return;
+    this.hover = hover;
+    this.refreshTooltip();
+    this.requestDraw();
+  }
+
+  neuronName(layer, index) {
+    const isOutput = layer === this.model.sizes.length - 1;
+    const name = this.model.names?.[layer - 1]?.[index];
+    if (isOutput) return t("theDigit", { d: index });
+    return name ?? t("neuron", { n: index + 1 });
+  }
+
+  refreshTooltip() {
+    const tip = this.tooltip;
+    if (!this.hover) {
+      tip.hidden = true;
+      return;
+    }
+    const { layer, index } = this.hover;
+    const tr = layer - 1; // transition into this layer (0 = from the pixels); not `t`, that's the translator
+    const isOutput = layer === this.model.sizes.length - 1;
+    const active = this.layers !== null;
+    const value = active ? this.layers[tr][index] : null;
+    const title = this.model.titles?.[tr];
+
+    let html = `<div class="name">${escapeHtml(this.neuronName(layer, index))}</div>`;
+    html += `<div class="sub">${title ? escapeHtml(title) + " · " : ""}`;
+    if (!active) html += t("tipIdle");
+    else if (isOutput) html += t("tipSure", { pct: formatNumber(value * 100, 1) });
+    else html += t("tipActivation", { value: formatNumber(value, 2) });
+    html += "</div>";
+
+    if (tr === 0) {
+      html += `<canvas width="28" height="28"></canvas>`;
+      html += `<div class="sub"><span class="plus">■</span> ${t("tipWantsInk")} · <span class="minus">■</span> ${t("tipWantsEmpty")}</div>`;
+    } else {
+      const top = this.contributions(tr, index, 5);
+      if (top.length) {
+        html += `<div class="sub" style="margin-top:6px">${t(active ? "tipStrongest" : "tipListens")}</div><ul>`;
+        for (const c of top) {
+          const sign = c.value >= 0 ? "plus" : "minus";
+          const number = `${c.value >= 0 ? "+" : "−"}${formatNumber(Math.abs(c.value), 2)}`;
+          html += `<li><span>${escapeHtml(this.neuronName(tr, c.source))}</span><span class="${sign}">${number}</span></li>`;
+        }
+        html += "</ul>";
+      }
+    }
+    tip.innerHTML = html;
+    tip.hidden = false;
+    if (tr === 0) this.paintWeightMap(tip.querySelector("canvas"), index);
+
+    this.placeTooltip();
+  }
+
+  /** Next to the neuron, inside the canvas. */
+  placeTooltip() {
+    const tip = this.tooltip;
+    const p = this.anchor(this.hover.layer, this.hover.index);
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let left = p.x + 16;
+    if (left + tw > this.w - 4) left = p.x - 16 - tw;
+    left = Math.max(4, Math.min(left, this.w - tw - 4));
+    const topPx = Math.max(4, Math.min(p.y - th / 2, this.h - th - 4));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${topPx}px`;
+  }
+
+  /** The 28×28 weight pattern of a first-layer neuron, with the drawing on top. */
+  paintWeightMap(canvas, index) {
+    const weights = this.model.weights[0];
+    const offset = index * 784;
+    let max = 1e-6;
+    for (let i = 0; i < 784; i++) max = Math.max(max, Math.abs(weights[offset + i]));
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(28, 28);
+    for (let i = 0; i < 784; i++) {
+      const w = weights[offset + i] / max;
+      const strength = Math.pow(Math.abs(w), 0.6);
+      let colour = mix([34, 34, 72], w >= 0 ? WARM : COOL, strength);
+      if (this.input && this.input[i] > 0.3) colour = mix(colour, ACCENT, 0.75 * this.input[i]);
+      image.data.set([colour[0], colour[1], colour[2], 255], i * 4);
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+}
+
+/** The flat view, for browsers without WebGL. */
+export class NetworkView extends NetworkBase {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {HTMLElement} tooltip
    * @param {{sizes: number[], weights: Float32Array[], names?: string[][], titles?: string[]}} model
    */
   constructor(canvas, tooltip, model) {
+    super(tooltip, model);
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.tooltip = tooltip;
-    this.model = model;
-    this.input = null; // Float32Array(784) or null when nothing is drawn
-    this.layers = null; // activations per layer after the input
-    this.connections = []; // per transition
     this.reveal = model.sizes.length; // everything visible
     this.animStart = null;
-    this.hover = null; // { layer (1-based), index }
     this.frame = 0;
-    this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     canvas.addEventListener("pointermove", (e) => this.onPointer(e));
@@ -127,6 +283,8 @@ export class NetworkView {
     return { x: x + ((i % 28) + 0.5) * cell, y: y + (Math.floor(i / 28) + 0.5) * cell };
   }
 
+  anchor(layer, index) { return this.positions[layer][index]; }
+
   sourcePosition(transition, i) {
     return transition === 0 ? this.pixelPosition(i) : this.positions[transition][i];
   }
@@ -135,69 +293,22 @@ export class NetworkView {
 
   /** Show a prediction. `animate` reveals the layers one after another. */
   show(input, layers, animate) {
-    this.input = input;
-    this.layers = layers;
-    this.connections = layers.map((_, t) => this.strongestConnections(t));
+    super.show(input, layers);
     if (animate && !this.reducedMotion) {
       this.reveal = 0;
       this.animStart = performance.now();
     } else if (this.animStart === null) {
       this.reveal = this.model.sizes.length;
     }
-    this.refreshTooltip();
     this.requestDraw();
   }
 
   /** Nothing drawn: an idle network. */
   clear() {
-    this.input = null;
-    this.layers = null;
-    this.connections = [];
+    super.clear();
     this.animStart = null;
     this.reveal = this.model.sizes.length;
-    this.refreshTooltip();
     this.requestDraw();
-  }
-
-  /** Activations feeding transition `t` (0 = from the input pixels). */
-  activationsBefore(t) {
-    return t === 0 ? this.input : this.layers[t - 1];
-  }
-
-  /** The `count` largest |weight × activation| going into one neuron. */
-  contributions(t, target, count, positiveOnly = false) {
-    const from = this.activationsBefore(t);
-    const weights = this.model.weights[t];
-    const n = this.model.sizes[t];
-    const best = [];
-    for (let i = 0; i < n; i++) {
-      const value = weights[target * n + i] * (from ? from[i] : 1);
-      if (positiveOnly ? value <= 0 : value === 0) continue;
-      const size = Math.abs(value);
-      if (best.length < count || size > best[best.length - 1].size) {
-        best.push({ source: i, value, size });
-        best.sort((a, b) => b.size - a.size);
-        if (best.length > count) best.pop();
-      }
-    }
-    return best;
-  }
-
-  strongestConnections(t) {
-    const acts = this.layers[t];
-    const isOutput = t === this.layers.length - 1;
-    const max = Math.max(...acts);
-    const list = [];
-    for (let j = 0; j < acts.length; j++) {
-      // Only neurons that are actually doing something get connections.
-      if (isOutput ? acts[j] < 0.05 : acts[j] < 0.15 * max || acts[j] <= 0) continue;
-      for (const c of this.contributions(t, j, TOP_CONNECTIONS, t === 0)) {
-        list.push({ t, source: c.source, target: j, value: c.value, size: c.size });
-      }
-    }
-    const strongest = Math.max(1e-6, ...list.map((c) => c.size));
-    for (const c of list) c.strength = c.size / strongest;
-    return list;
   }
 
   // -------------------------------------------------------------- hover
@@ -218,90 +329,6 @@ export class NetworkView {
       });
     }
     this.setHover(best);
-  }
-
-  setHover(hover) {
-    const same = hover && this.hover && hover.layer === this.hover.layer && hover.index === this.hover.index;
-    if (same || (!hover && !this.hover)) return;
-    this.hover = hover;
-    this.refreshTooltip();
-    this.requestDraw();
-  }
-
-  neuronName(layer, index) {
-    const isOutput = layer === this.model.sizes.length - 1;
-    const name = this.model.names?.[layer - 1]?.[index];
-    if (isOutput) return t("theDigit", { d: index });
-    return name ?? t("neuron", { n: index + 1 });
-  }
-
-  refreshTooltip() {
-    const tip = this.tooltip;
-    if (!this.hover) {
-      tip.hidden = true;
-      return;
-    }
-    const { layer, index } = this.hover;
-    const tr = layer - 1; // transition into this layer (0 = from the pixels); not `t`, that's the translator
-    const isOutput = layer === this.model.sizes.length - 1;
-    const active = this.layers !== null;
-    const value = active ? this.layers[tr][index] : null;
-    const title = this.model.titles?.[tr];
-
-    let html = `<div class="name">${escapeHtml(this.neuronName(layer, index))}</div>`;
-    html += `<div class="sub">${title ? escapeHtml(title) + " · " : ""}`;
-    if (!active) html += t("tipIdle");
-    else if (isOutput) html += t("tipSure", { pct: formatNumber(value * 100, 1) });
-    else html += t("tipActivation", { value: formatNumber(value, 2) });
-    html += "</div>";
-
-    if (tr === 0) {
-      html += `<canvas width="28" height="28"></canvas>`;
-      html += `<div class="sub"><span class="plus">■</span> ${t("tipWantsInk")} · <span class="minus">■</span> ${t("tipWantsEmpty")}</div>`;
-    } else {
-      const top = this.contributions(tr, index, 5);
-      if (top.length) {
-        html += `<div class="sub" style="margin-top:6px">${t(active ? "tipStrongest" : "tipListens")}</div><ul>`;
-        for (const c of top) {
-          const sign = c.value >= 0 ? "plus" : "minus";
-          const number = `${c.value >= 0 ? "+" : "−"}${formatNumber(Math.abs(c.value), 2)}`;
-          html += `<li><span>${escapeHtml(this.neuronName(tr, c.source))}</span><span class="${sign}">${number}</span></li>`;
-        }
-        html += "</ul>";
-      }
-    }
-    tip.innerHTML = html;
-    tip.hidden = false;
-    if (tr === 0) this.paintWeightMap(tip.querySelector("canvas"), index);
-
-    // Place it next to the neuron, inside the canvas.
-    const p = this.positions[layer][index];
-    const tw = tip.offsetWidth;
-    const th = tip.offsetHeight;
-    let left = p.x + 16;
-    if (left + tw > this.w - 4) left = p.x - 16 - tw;
-    left = Math.max(4, Math.min(left, this.w - tw - 4));
-    const topPx = Math.max(4, Math.min(p.y - th / 2, this.h - th - 4));
-    tip.style.left = `${left}px`;
-    tip.style.top = `${topPx}px`;
-  }
-
-  /** The 28×28 weight pattern of a first-layer neuron, with the drawing on top. */
-  paintWeightMap(canvas, index) {
-    const weights = this.model.weights[0];
-    const offset = index * 784;
-    let max = 1e-6;
-    for (let i = 0; i < 784; i++) max = Math.max(max, Math.abs(weights[offset + i]));
-    const ctx = canvas.getContext("2d");
-    const image = ctx.createImageData(28, 28);
-    for (let i = 0; i < 784; i++) {
-      const w = weights[offset + i] / max;
-      const strength = Math.pow(Math.abs(w), 0.6);
-      let colour = mix([15, 15, 15], w >= 0 ? WARM : COOL, strength);
-      if (this.input && this.input[i] > 0.3) colour = mix(colour, [255, 255, 255], 0.55 * this.input[i]);
-      image.data.set([colour[0], colour[1], colour[2], 255], i * 4);
-    }
-    ctx.putImageData(image, 0, 0);
   }
 
   // ------------------------------------------------------------ drawing
@@ -346,8 +373,8 @@ export class NetworkView {
   drawTitles() {
     const { ctx } = this;
     const { sizes, titles } = this.model;
-    ctx.font = `${this.narrow ? 10 : 12}px ${FONT}`;
-    ctx.fillStyle = "#a3a3a0";
+    ctx.font = `${this.narrow ? 12 : 15}px ${FONT}`;
+    ctx.fillStyle = "#ffffff";
     ctx.textBaseline = "top";
     ctx.textAlign = "center";
     for (let k = 0; k < sizes.length; k++) {
@@ -362,17 +389,17 @@ export class NetworkView {
 
   drawInputGrid() {
     const { ctx, grid } = this;
-    ctx.fillStyle = "#1a1a1a";
+    ctx.fillStyle = "#1550cf";
     ctx.fillRect(grid.x, grid.y, grid.size, grid.size);
     if (this.input) {
       for (let i = 0; i < 784; i++) {
         const v = this.input[i];
         if (v <= 0.02) continue;
-        ctx.fillStyle = rgba([236, 236, 234], v);
+        ctx.fillStyle = rgba([255, 255, 255], v);
         ctx.fillRect(grid.x + (i % 28) * grid.cell, grid.y + Math.floor(i / 28) * grid.cell, grid.cell, grid.cell);
       }
     }
-    ctx.strokeStyle = "#2c2c2c";
+    ctx.strokeStyle = "#ffffff55";
     ctx.lineWidth = 1;
     ctx.strokeRect(grid.x - 0.5, grid.y - 0.5, grid.size + 1, grid.size + 1);
   }
@@ -430,7 +457,7 @@ export class NetworkView {
         ctx.fill();
       }
       ctx.fillStyle = rgba(mix(OFF, level > 0.85 ? mix(WARM, [255, 255, 255], (level - 0.85) * 3) : WARM, Math.min(1, level / 0.85)), 1);
-      ctx.strokeStyle = hovered ? "#ffffff" : level > 0.05 ? rgba(WARM, 0.9) : "#4a4a4a";
+      ctx.strokeStyle = hovered ? "#ffffff" : level > 0.05 ? rgba(WARM, 0.9) : "#ffffff77";
       ctx.lineWidth = hovered ? 2 : 1;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -452,7 +479,7 @@ export class NetworkView {
       const hovered = this.hover && this.hover.layer === k && this.hover.index === i;
 
       ctx.fillStyle = rgba(mix(OFF, winner ? ACCENT : WARM, clamp01(prob)), 1);
-      ctx.strokeStyle = hovered ? "#ffffff" : winner ? rgba(ACCENT, 1) : "#4a4a4a";
+      ctx.strokeStyle = hovered ? "#ffffff" : winner ? rgba(ACCENT, 1) : "#ffffff77";
       ctx.lineWidth = winner || hovered ? 2.5 : 1;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -462,18 +489,18 @@ export class NetworkView {
       ctx.font = `${winner ? "700" : "500"} ${Math.round(r * 1.15)}px ${FONT}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = prob > 0.55 ? "#10131c" : winner ? "#ffffff" : "#a3a3a0";
+      ctx.fillStyle = prob > 0.55 ? "#15152e" : winner ? "#ffffff" : "#ffffff";
       ctx.fillText(String(i), p.x, p.y + 0.5);
 
       const bx = p.x + r + 8;
-      ctx.fillStyle = "#1a1a1a";
+      ctx.fillStyle = "#1550cf";
       ctx.fillRect(bx, p.y - 3, barWidth, 6);
       ctx.fillStyle = winner ? rgba(ACCENT, 1) : rgba(WARM, 0.55);
       ctx.fillRect(bx, p.y - 3, barWidth * clamp01(prob), 6);
       if (!this.narrow && acts) {
         ctx.font = `11px ${FONT}`;
         ctx.textAlign = "left";
-        ctx.fillStyle = winner ? "#ececea" : "#a3a3a0";
+        ctx.fillStyle = winner ? "#ffffff" : "#ffffff";
         ctx.fillText(`${Math.round(prob * 100)}%`, bx + barWidth + 6, p.y + 0.5);
       }
     });

@@ -6,9 +6,9 @@
   <title>Page not found</title>
   <meta name="robots" content="noindex">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#151515">
-  <link rel="icon" href="/assets/favicon.svg?v=2" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2">
+  <meta name="theme-color" content="#12122b">
+  <link rel="icon" href="/assets/favicon.svg?v=3" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=3">
   <script>
     // Same theme as the rest of the site, set before first paint.
     (function () {
@@ -18,30 +18,33 @@
         theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
       }
       document.documentElement.className = "t-" + theme;
-      document.querySelector('meta[name="theme-color"]').content = theme === "light" ? "#faf9f6" : "#151515";
+      document.querySelector('meta[name="theme-color"]').content = theme === "light" ? "#ffffff" : "#12122b";
     })();
   </script>
   <!-- Absolute paths: this page is served for any missing address, at any depth. -->
-  <link rel="stylesheet" href="/assets/site.css">
-  <style>
-    .notfound { padding-top: 96px; padding-bottom: 96px; display: flex; flex-direction: column; gap: 24px; max-width: 720px; }
-  </style>
+  <link rel="stylesheet" href="/assets/main.css">
 </head>
 <body>
-  <header class="site-header">
-    <nav class="nav wrap" aria-label="Main">
-      <a class="brand" href="/">Thomas de Boer</a>
-    </nav>
-  </header>
+<header class="nav">
+  <nav class="nav-links" aria-label="Main"><a href="/">Thomas de Boer</a></nav>
+</header>
 
-  <main class="wrap notfound">
-    <h1>Page not found (404)</h1>
-    <p class="lead">This page doesn’t exist, or it has moved.</p>
-    <p class="lead" lang="nl">Deze pagina bestaat niet, of is verplaatst.</p>
-    <div class="actions">
-      <a class="btn btn-primary" href="/">Back to the CV / Terug naar het cv</a>
-      <a class="btn btn-outline" href="/ai/web/">Neural network demo</a>
-    </div>
-  </main>
+<main class="notfound">
+  <div class="ice" id="ice">
+    <h1 aria-label="Page not found (404)"><span aria-hidden="true">404</span></h1>
+    <canvas aria-hidden="true"></canvas>
+  </div>
+  <div class="intro">
+    <p class="intro-main">This page doesn’t exist, or it has moved.</p>
+    <p class="intro-main" lang="nl">Deze pagina bestaat niet, of is verplaatst.</p>
+    <p class="links"><a href="/">Back to the CV / Terug naar het cv</a><a href="/ai/web/">Neural network demo</a></p>
+  </div>
+</main>
+
+<script type="module">
+  import { iceTable } from "/assets/js/ice.js";
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.fonts.load("900 100px Gabarito").finally(() => iceTable(document.getElementById("ice"), still));
+</script>
 </body>
 </html>

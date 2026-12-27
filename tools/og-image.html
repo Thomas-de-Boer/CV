@@ -6,30 +6,25 @@
 <head>
 <meta charset="utf-8">
 <style>
-  @font-face { font-family: "Archivo"; font-weight: 600 700; src: url("../assets/fonts/archivo-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Gabarito"; font-weight: 400 900; src: url("../assets/fonts/gabarito-latin.woff2") format("woff2"); }
   * { box-sizing: border-box; margin: 0; }
-  body {
-    width: 1200px; height: 630px; overflow: hidden;
-    background: #151515; color: #ececea;
-    font: 400 30px/42px "Segoe UI", system-ui, sans-serif;
-    display: flex; flex-direction: column; justify-content: space-between;
-    padding: 80px 88px;
-  }
-  h1 { font: 700 104px/1 "Archivo", sans-serif; letter-spacing: -0.03em; }
-  p { color: #a3a3a0; max-width: 820px; margin-top: 32px; }
-  .foot { display: flex; justify-content: space-between; align-items: flex-end; border-top: 2px solid #8aa8ff; padding-top: 24px; }
-  .url { font: 700 30px/1 "Archivo", sans-serif; color: #8aa8ff; }
-  .langs { color: #a3a3a0; font-size: 26px; }
+  body { width: 1200px; height: 630px; overflow: hidden; background: #fff; color: #15152e; font: 600 31px/1.25 "Gabarito", sans-serif; padding: 34px 40px; }
+  .ice { position: relative; height: 468px; border: 11px solid #15152e; border-radius: 120px; background: linear-gradient(90deg, transparent 549px, #ffb0a6 549px 555px, transparent 555px) #dff1ff; display: grid; place-content: center; text-align: center; }
+  h1 { font: 900 224px/0.85 "Gabarito", sans-serif; letter-spacing: -0.035em; }
+  i { display: inline-block; font-style: normal; }
+  svg { position: absolute; inset: 0; }
+  p { display: flex; justify-content: space-between; margin: 26px 14px 0; }
 </style>
 </head>
 <body>
-  <div>
-    <h1>Thomas de Boer</h1>
-    <p>Software Development student. Projects, and a neural network I wrote from scratch that runs in your browser.</p>
+  <div class="ice">
+    <h1>Thoma<i style="transform: translate(13px, -11px) rotate(13deg)">s</i><br>de Boer</h1>
+    <svg width="1098" height="446">
+      <g fill="#15152e26"><circle cx="1002" cy="108" r="30"/><circle cx="127" cy="319" r="50"/></g>
+      <circle cx="997" cy="101" r="30" fill="#ff4b33"/><circle cx="997" cy="101" r="15" fill="#ff7d6b"/>
+      <circle cx="119" cy="308" r="50" fill="#1f6bff"/><circle cx="119" cy="308" r="26" fill="#7fabff"/>
+    </svg>
   </div>
-  <div class="foot">
-    <span class="url">tdeboer.com</span>
-    <span class="langs">Java, Python, C#, Rust and JavaScript</span>
-  </div>
+  <p><span>Software Development student</span><span>tdeboer.com</span></p>
 </body>
 </html>

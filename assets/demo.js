@@ -4,26 +4,23 @@
 import init, { Model, preprocess } from "../ai/web/pkg/nn_wasm.js";
 
 const WEIGHTS = new URL("../ai/web/weights-trained.bin", import.meta.url);
-const PAD = 280; // canvas pixels (shown at 200 CSS px)
+const PAD = 280; // canvas pixels
 const BRUSH = 24;
-const INK = "#ececea";
+const INK = "#15152e";
 const LIVE_INTERVAL_MS = 100;
 // The "3" from the design, shown until the visitor starts drawing.
 const SAMPLE = "M28 30c10-16 54-20 62 2 6 18-14 30-34 36 24 2 40 14 36 34-6 26-52 28-66 10";
-const DOT_OFF = [44, 44, 44];
-const DOT_ON = [138, 168, 255];
 
 const pad = document.getElementById("demo-canvas");
 const ctx = pad.getContext("2d", { willReadFrequently: true });
 const layersEl = document.getElementById("demo-layers");
-const barsEl = document.getElementById("demo-bars");
 const guessEl = document.getElementById("demo-guess");
 
 let model = null;
 let sizes = [];
 let seenCtx = null;
 let dotColumns = []; // per layer after the input: its dot elements
-let bars = []; // per digit: { row, fill }
+let digits = []; // the ten output neurons, shown as the digits themselves
 let hasInk = false;
 let showingSample = false;
 
@@ -54,11 +51,8 @@ function drawSample() {
 }
 
 function padPoint(e) {
-  const rect = pad.getBoundingClientRect();
-  return {
-    x: ((e.clientX - rect.left) / rect.width) * PAD,
-    y: ((e.clientY - rect.top) / rect.height) * PAD,
-  };
+  // offsetX/Y stay correct although the paper lies at an angle.
+  return { x: (e.offsetX / pad.clientWidth) * PAD, y: (e.offsetY / pad.clientHeight) * PAD };
 }
 
 let stroke = null; // last point of the stroke being drawn
@@ -130,56 +124,39 @@ function element(tag, className, text) {
   return node;
 }
 
-/** One column per layer: the 28×28 input image, then a dot per neuron. */
-function buildLayers() {
-  layersEl.replaceChildren();
-  dotColumns = [];
+function layer(content, size) {
+  const figure = element("figure");
+  figure.append(content, element("figcaption", "", String(size)));
+  layersEl.append(figure);
+}
 
-  const input = element("div", "demo-layer");
-  const wrap = element("div", "demo-seen-wrap");
+/** The 28×28 picture the network sees, a dot per hidden neuron, then the ten digits. */
+function buildLayers() {
   const seen = element("canvas");
-  seen.id = "demo-seen";
   seen.width = 28;
   seen.height = 28;
   seenCtx = seen.getContext("2d");
-  wrap.append(seen);
-  input.append(wrap, element("span", "demo-caption", String(sizes[0])));
-  layersEl.append(input);
+  layersEl.replaceChildren();
+  layer(seen, sizes[0]);
 
-  for (const n of sizes.slice(1)) {
-    const column = element("div", "demo-layer");
-    const dots = element("div", n <= 10 ? "demo-dots is-large" : "demo-dots");
-    dots.style.gridTemplateRows = `repeat(${Math.min(n, 16)}, auto)`;
-    const list = Array.from({ length: n }, () => element("span"));
-    dots.append(...list);
-    dotColumns.push(list);
-    column.append(dots, element("span", "demo-caption", String(n)));
-    layersEl.append(column);
-  }
-
-  barsEl.replaceChildren();
-  bars = Array.from({ length: sizes[sizes.length - 1] }, (_, digit) => {
-    const row = element("div", "demo-bar");
-    const trackEl = element("div", "demo-bar-track");
-    const fill = element("div", "demo-bar-fill");
-    trackEl.append(fill);
-    row.append(element("span", "", String(digit)), trackEl);
-    barsEl.append(row);
-    return { row, fill };
+  dotColumns = sizes.slice(1, -1).map((n) => {
+    const box = element("div", "dots");
+    const dots = Array.from({ length: n }, () => element("span"));
+    box.append(...dots);
+    layer(box, n);
+    return dots;
   });
-}
 
-function dotColor(level) {
-  const c = DOT_OFF.map((off, i) => Math.round(off + (DOT_ON[i] - off) * level));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
+  const row = element("div", "digits");
+  digits = Array.from({ length: sizes[sizes.length - 1] }, (_, digit) => element("span", "", String(digit)));
+  row.append(...digits);
+  layersEl.append(row);
 }
 
 function show(pixels, layers) {
   const image = seenCtx.createImageData(28, 28);
   for (let i = 0; i < 784; i++) {
-    const v = pixels ? pixels[i] : 0;
-    // Same colours as the pad: ink on the dark surface.
-    image.data.set([34 + v * 202, 34 + v * 202, 34 + v * 200, 255], i * 4);
+    image.data.set([255, 255, 255, 30 + 225 * (pixels ? pixels[i] : 0)], i * 4);
   }
   seenCtx.putImageData(image, 0, 0);
 
@@ -188,18 +165,18 @@ function show(pixels, layers) {
     // Hidden layers have no fixed range, so each is scaled to its own strongest neuron.
     const max = values ? Math.max(...values, 1e-6) : 1;
     dots.forEach((dot, i) => {
-      dot.style.background = dotColor(values ? Math.max(0, values[i]) / max : 0);
+      dot.style.opacity = 0.16 + 0.84 * (values ? Math.max(0, values[i]) / max : 0);
     });
   });
 
   const output = layers ? layers[layers.length - 1] : null;
   const top = output ? output.indexOf(Math.max(...output)) : -1;
-  bars.forEach(({ row, fill }, digit) => {
-    fill.style.width = output ? `${Math.round(output[digit] * 100)}%` : "0";
-    row.classList.toggle("is-top", digit === top);
+  digits.forEach((node, digit) => {
+    const chance = output ? output[digit] : 0;
+    node.style.scale = 1 + 1.5 * chance;
+    node.classList.toggle("is-top", digit === top);
   });
   guessEl.textContent = output ? String(top) : "?";
-  guessEl.classList.toggle("is-empty", !output);
 }
 
 // ------------------------------------------------------------- prediction
@@ -210,7 +187,7 @@ function predict() {
     show(null, null);
     return;
   }
-  // The pad is transparent with light ink, so the alpha channel is the ink.
+  // The pad is transparent with dark ink, so the alpha channel is the ink.
   const rgba = ctx.getImageData(0, 0, PAD, PAD).data;
   const ink = new Float32Array(PAD * PAD);
   for (let i = 0; i < ink.length; i++) ink[i] = rgba[i * 4 + 3] / 255;

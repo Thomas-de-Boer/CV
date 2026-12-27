@@ -1,0 +1,3 @@
+chess.glb, chess-normal.webp and chess-marble.webp are made from "Chess Set" by
+Riley Queen, https://polyhaven.com/a/chess_set, released under CC0 (public domain).
+Changed: only one of each piece kept, scaled, compressed, textures made smaller.

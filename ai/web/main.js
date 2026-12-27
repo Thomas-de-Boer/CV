@@ -15,12 +15,12 @@ const DEFAULT_MODEL = "trained";
 const PAD = 280;
 const BRUSH = 24; // canvas pixels; a digit drawn ~200 px tall becomes ~2.5 px thick at 28×28
 const LIVE_INTERVAL_MS = 100;
-const INK = "#ececea";
+const INK = "#15152e";
+// The same "3" as on the CV page, read once on arrival.
+const SAMPLE = "M28 30c10-16 54-20 62 2 6 18-14 30-34 36 24 2 40 14 36 34-6 26-52 28-66 10";
 
 const pad = document.getElementById("pad");
 const padCtx = pad.getContext("2d", { willReadFrequently: true });
-const seen = document.getElementById("seen");
-const seenCtx = seen.getContext("2d");
 const answerDigit = document.getElementById("answer-digit");
 const answerDetail = document.getElementById("answer-detail");
 const status = document.getElementById("status");
@@ -30,6 +30,7 @@ let modelId = null;
 let view = null;
 let sizes = [];
 let hasInk = false;
+let showingSample = false;
 let latest = null; // { pixels: Float32Array(784), layers: Float32Array[] }
 let failure = null; // the error that stopped the network from loading, if any
 
@@ -43,14 +44,23 @@ function resetPad() {
   padCtx.lineCap = "round";
   padCtx.lineJoin = "round";
   hasInk = false;
+  showingSample = false;
+}
+
+function drawSample() {
+  padCtx.save();
+  padCtx.translate((PAD - 120 * 1.4) / 2, (PAD - 140 * 1.4) / 2);
+  padCtx.scale(1.4, 1.4);
+  padCtx.lineWidth = BRUSH / 1.4;
+  padCtx.stroke(new Path2D(SAMPLE));
+  padCtx.restore();
+  hasInk = true;
+  showingSample = true;
 }
 
 function padPoint(e) {
-  const rect = pad.getBoundingClientRect();
-  return {
-    x: ((e.clientX - rect.left) / rect.width) * PAD,
-    y: ((e.clientY - rect.top) / rect.height) * PAD,
-  };
+  // offsetX/Y stay correct although the paper lies at an angle.
+  return { x: (e.offsetX / pad.clientWidth) * PAD, y: (e.offsetY / pad.clientHeight) * PAD };
 }
 
 let stroke = null; // last point of the stroke being drawn
@@ -64,6 +74,7 @@ pad.addEventListener("pointerdown", (e) => {
   } catch {
     // Not fatal: the stroke just ends at the edge.
   }
+  if (showingSample) resetPad();
   stroke = padPoint(e);
   // A dot, so a single tap leaves ink too.
   padCtx.beginPath();
@@ -120,12 +131,11 @@ function predict(animate) {
   if (!model) return;
   if (!hasInk) {
     latest = null;
-    seenCtx.clearRect(0, 0, 28, 28);
     view.clear();
     showAnswer(null);
     return;
   }
-  // The pad is transparent with light ink, so the alpha channel is the ink.
+  // The pad is transparent with dark ink, so the alpha channel is the ink.
   const rgba = padCtx.getImageData(0, 0, PAD, PAD).data;
   const ink = new Float32Array(PAD * PAD);
   for (let i = 0; i < ink.length; i++) ink[i] = rgba[i * 4 + 3] / 255;
@@ -139,12 +149,6 @@ function predict(animate) {
     offset += n;
   }
   latest = { pixels, layers };
-
-  const image = seenCtx.createImageData(28, 28);
-  for (let i = 0; i < 784; i++) {
-    image.data.set([236, 236, 234, Math.round(pixels[i] * 255)], i * 4);
-  }
-  seenCtx.putImageData(image, 0, 0);
 
   view.show(pixels, layers, animate);
   showAnswer(layers[layers.length - 1]);
@@ -202,7 +206,7 @@ themeToggle.addEventListener("click", () => {
     // Private mode: the choice just isn't remembered.
   }
   themeToggle.setAttribute("aria-checked", String(isDark()));
-  document.querySelector('meta[name="theme-color"]').content = isDark() ? "#151515" : "#faf9f6";
+  document.querySelector('meta[name="theme-color"]').content = isDark() ? "#12122b" : "#ffffff";
 });
 
 // ------------------------------------------------------------------- start
@@ -213,8 +217,27 @@ async function fetchOk(url) {
   return response;
 }
 
+/** The network in 3D, or flat when the browser can't do that. */
+async function createView(network) {
+  const wrap = document.getElementById("net-wrap"), tooltip = document.getElementById("tooltip");
+  try {
+    const { Network3D } = await import("./network3d.js");
+    return new Network3D(document.getElementById("net"), tooltip, document.getElementById("net-labels"), network);
+  } catch (error) {
+    console.warn("No 3D here; showing the flat network.", error);
+    // A canvas that was tried for WebGL can't be used for 2D any more.
+    const fresh = document.getElementById("net").cloneNode();
+    document.getElementById("net").replaceWith(fresh);
+    document.getElementById("net-labels").replaceChildren();
+    wrap.classList.add("is-flat");
+    return new NetworkView(fresh, tooltip, network);
+  }
+}
+
 async function start() {
+  const dev = new URLSearchParams(location.search).has("dev");
   resetPad();
+  if (!dev) drawSample(); // it must not end up among the collected samples
   try {
     const [, claude, trained] = await Promise.all([
       init(),
@@ -227,12 +250,9 @@ async function start() {
     const wanted = new URLSearchParams(location.search).get("model");
     const first = MODELS[wanted]?.model ? wanted : MODELS[DEFAULT_MODEL].model ? DEFAULT_MODEL : "claude";
     const loaded = MODELS[first];
-    view = new NetworkView(document.getElementById("net"), document.getElementById("tooltip"), {
-      sizes: loaded.sizes,
-      weights: loaded.weights,
-    });
+    view = await createView({ sizes: loaded.sizes, weights: loaded.weights });
     setupSwitch();
-    selectModel(first, false);
+    selectModel(first, true);
     // The canvas labels use the site's font; redraw once it has loaded.
     document.fonts?.ready.then(() => view.requestDraw());
   } catch (error) {
@@ -241,7 +261,7 @@ async function start() {
     showTexts();
     return;
   }
-  if (new URLSearchParams(location.search).has("dev")) startDevMode();
+  if (dev) startDevMode();
 }
 
 async function loadModel(id, response) {
